@@ -1,0 +1,75 @@
+# Builds nofuzz_tuner_lib for WebAssembly with the repo's own build script
+# (webassembly-build.sh, i.e. `wasm-pack build --release --target web`),
+# tests the library, and releases the wasm-pack output (the .wasm binary, the
+# JS loader that runs it and their TypeScript types) as
+# wasm-v<version>-<commit>, tagged at that commit, for other sites to
+# download at build time.
+
+name: Release
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Install Rust
+        run: |
+          rustup toolchain install stable --profile minimal --target wasm32-unknown-unknown
+          rustup default stable
+
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: wasm-pack
+
+      - uses: actions/cache@v6
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target
+          key: release-${{ runner.os }}-${{ hashFiles('Cargo.lock') }}
+          restore-keys: release-${{ runner.os }}-
+
+      - name: Build
+        run: ./webassembly-build.sh
+
+      # Only the library: the CLI crate needs ALSA, which the wasm build
+      # doesn't use.
+      - name: Test
+        run: cargo test --package nofuzz_tuner_lib
+
+      - name: Release
+        run: |
+          pkg=nofuzz_tuner_lib/pkg
+          version=$(node -p "require('./$pkg/package.json').version")
+          tag="wasm-v$version-$(git rev-parse --short=7 HEAD)"
+          if gh release view "$tag" > /dev/null 2>&1; then
+            echo "$tag is released already."
+            exit 0
+          fi
+          mkdir release
+          cp "$pkg"/nofuzz_tuner_lib.js "$pkg"/nofuzz_tuner_lib.d.ts \
+            "$pkg"/nofuzz_tuner_lib_bg.wasm "$pkg"/nofuzz_tuner_lib_bg.wasm.d.ts \
+            release/
+          cp LICENSE.md release/
+          gh release create "$tag" release/* --target "$GITHUB_SHA" --latest \
+            --title "nofuzz tuner $version (WebAssembly)" \
+            --notes "Built from $GITHUB_SHA with \`wasm-pack build --release --target web\`."
