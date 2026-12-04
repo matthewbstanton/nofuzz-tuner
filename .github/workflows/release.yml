@@ -51,8 +51,13 @@ jobs:
       - name: Build
         run: ./webassembly-build.sh
 
-      # Only the library: the CLI crate needs ALSA, which the wasm build
-      # doesn't use.
+      # The native test build links ALSA through the library's audio
+      # dependencies; the wasm build doesn't need it.
+      - name: Install ALSA
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libasound2-dev
+
       - name: Test
         run: cargo test --package nofuzz_tuner_lib
 
